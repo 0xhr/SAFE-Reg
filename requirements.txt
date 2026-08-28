@@ -1,0 +1,17 @@
+easydict
+einops
+imageio
+kornia
+lz4
+matplotlib
+munch
+nibabel
+numpy==1.26.3
+open3d==0.18.0
+PyYAML
+scikit-learn
+scipy
+tabulate
+tensorboard
+tensorboardX
+tqdm
