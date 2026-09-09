@@ -129,4 +129,6 @@ components remain subject to their respective licenses.
 ## Citation
 
 The SAFE-Reg citation will be added when the paper record is publicly available.
-Please also cite BUFFER-X when using this codebase.
+Please also cite BUFFER-X when using this codebase. TurboReg is an optional
+backend, disabled by default; cite the TurboReg paper when enabling it. BibTeX
+records will be added after the public paper metadata is finalized.

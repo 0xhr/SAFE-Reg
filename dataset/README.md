@@ -7,9 +7,13 @@ This document provides an overview of the datasets used in our experiments. The 
 
 You can click the links below to jump to each dataset section.
 
-## 🚀 Quick Start
+## Quick Start
 
-Except for the 'ScanNet++ iPhone' and 'ScanNet++ Faro' datasets, all other datasets can be downloaded in a single command. To download the datasets, run the following command:
+There is no one-command download for all datasets. SAFE-Reg does not mirror
+dataset archives: download each dataset from its official source (see
+[`DATASET_LICENSES.md`](../DATASET_LICENSES.md)), then run the preprocessing and
+layout instructions below. The helper script only creates the target directory
+and prints this policy.
 
 ```bash
 ./scripts/download_all_data.sh

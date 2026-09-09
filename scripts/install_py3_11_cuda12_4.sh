@@ -38,7 +38,7 @@ export CUDA_HOME=$(dirname $(dirname $(which nvcc)))
 # Install `pointnet2-ops`
 # NOTE(hlim): With Newer GPU architecture, CUDA compatibilities and architecture versions should be updated
 # So we clone modified version of `Pointnet2_PyTorch`
-git clone https://github.com/LucasColas/Pointnet2_PyTorch.git
+git clone https://github.com/LucasColas/Pointnet2_PyTorch.git && cd Pointnet2_PyTorch && git checkout cc9068764276c039921b940260a2a44b178a7f7d
 cd Pointnet2_PyTorch/ && pip3 install pointnet2_ops_lib/. --verbose
 cd ..
 rm -rf Pointnet2_PyTorch/
@@ -52,4 +52,4 @@ pip3 install nibabel -i https://pypi.tuna.tsinghua.edu.cn/simple
 
 cd cpp_wrappers && sh compile_wrappers.sh && cd ..
 
-git clone https://github.com/KinglittleQ/torch-batch-svd.git && cd torch-batch-svd && python3 setup.py install && cd .. && rm -rf torch-batch-svd/
+git clone https://github.com/KinglittleQ/torch-batch-svd.git && cd torch-batch-svd && git checkout c0a96119187f7d55f939d2ff2b92942c6d6ca930 && python3 setup.py install && cd .. && rm -rf torch-batch-svd/

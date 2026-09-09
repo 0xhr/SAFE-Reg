@@ -1,7 +1,7 @@
-easydict
-einops
+easydict==1.13
+einops==0.8.0
 imageio
-kornia
+kornia==0.7.3
 lz4
 matplotlib
 munch
@@ -9,9 +9,9 @@ nibabel
 numpy==1.26.3
 open3d==0.18.0
 PyYAML
-scikit-learn
-scipy
+scikit-learn==1.5.1
+scipy==1.13.1
 tabulate
 tensorboard
 tensorboardX
-tqdm
+tqdm==4.66.5

@@ -36,6 +36,11 @@
 
 </div>
 
+> **SAFE-Reg vendor note:** This directory is a reduced subset of TurboReg at
+> commit `827025f370d3dbf4fd7ae35b3c9a21d25d24043e`, used only by the optional
+> `--use_turboreg` backend. It is not a standalone TurboReg checkout; the
+> upstream demo and build commands below may reference files omitted here.
+
 
 
 

@@ -116,7 +116,7 @@ class IndoorBaseConfig:
         self._C.match.iter_n = 50000
 
         # SDS (Spatial Distribution Score) hypothesis selection
-        self._C.match.use_sds = False          # SDS hurts BUFFER-X (Exp #9: -1.70% RMSE Recall)
+        self._C.match.use_sds = False          # Disabled in the paper release configuration.
         self._C.match.use_sds_coverage = True  # True: full SDS with coverage, False: v1 (no coverage)
         self._C.match.sds_top_k = 256          # Top-K pre-filtering for coverage computation
         self._C.match.sds_min_inliers = 10     # Minimum inliers required
@@ -126,7 +126,7 @@ class IndoorBaseConfig:
 
         # Hypothesis scoring threshold for multi_hyp_k selection
         # dist_th (0.10m) used for RANSAC. Scoring can use a different (tighter) threshold.
-        self._C.match.scoring_dist_th = 0.10  # Same as dist_th (0.05 too aggressive: Exp #15 → 73.69%)
+        self._C.match.scoring_dist_th = 0.10  # Release scoring threshold.
 
         # Multi-hypothesis RANSAC: run RANSAC on top-K hypotheses' inlier sets
         # K=1 disables (default behavior). K>1 runs K RANSACs and picks best.

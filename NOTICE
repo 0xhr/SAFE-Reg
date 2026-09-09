@@ -1,10 +1,17 @@
 SAFE-Reg release snapshot
 
-This project is derived from BUFFER-X:
+This project is derived from BUFFER-X (upstream commit
+`b56af186cdfef30b691a4866dbb5f5a55852f285`):
 https://github.com/MIT-SPARK/BUFFER-X
 
 The original BUFFER-X source is distributed under the MIT License. Its original
 copyright notice is retained in LICENSE. SAFE-Reg modifications add robust pose
 estimation, StructRoute, and reliability-aware hypothesis re-ranking.
 
-TurboReg is vendored under external/TurboReg and retains its own license file.
+SAFE-Reg's main changes are the robust estimator, StructRoute, and reliability-aware
+hypothesis re-ranking; the repository is a flattened release snapshot.
+
+TurboReg is an optional, disabled-by-default backend vendored as a reduced subset
+from https://github.com/Laka-3DV/TurboReg at commit
+`827025f370d3dbf4fd7ae35b3c9a21d25d24043e`, under its MIT license.
+See THIRD_PARTY_NOTICES.md for nanoflann and wrapper notices.

@@ -36,7 +36,7 @@ pip3 install numpy==1.26.3
 
 export CUDA_HOME=$(dirname $(dirname $(which nvcc)))
 # Install `pointnet2-ops`
-git clone https://github.com/erikwijmans/Pointnet2_PyTorch.git
+git clone https://github.com/erikwijmans/Pointnet2_PyTorch.git && cd Pointnet2_PyTorch && git checkout b5ceb6d9ca0467ea34beb81023f96ee82228f626
 cd Pointnet2_PyTorch/ && pip3 install pointnet2_ops_lib/. --verbose
 cd ..
 rm -rf Pointnet2_PyTorch/
@@ -50,4 +50,4 @@ pip3 install nibabel -i https://pypi.tuna.tsinghua.edu.cn/simple
 
 cd cpp_wrappers && sh compile_wrappers.sh && cd ..
 
-git clone https://github.com/KinglittleQ/torch-batch-svd.git && cd torch-batch-svd && python3 setup.py install && cd .. && rm -rf torch-batch-svd/
+git clone https://github.com/KinglittleQ/torch-batch-svd.git && cd torch-batch-svd && git checkout c0a96119187f7d55f939d2ff2b92942c6d6ca930 && python3 setup.py install && cd .. && rm -rf torch-batch-svd/
