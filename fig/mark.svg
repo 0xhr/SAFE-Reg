@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 72" role="img" aria-label="Two point clouds meeting at a corner">
+  <title>SAFE-Reg</title>
+  <defs>
+    <g id="row">
+      <circle cx="0" cy="0" r="2.9"/>
+      <circle cx="7.4" cy="4.3" r="2.9"/>
+      <circle cx="14.8" cy="8.6" r="2.9"/>
+      <circle cx="22.2" cy="12.9" r="2.9"/>
+    </g>
+    <g id="wall">
+      <use href="#row" y="0"/>
+      <use href="#row" y="8.6"/>
+      <use href="#row" y="17.2"/>
+      <use href="#row" y="25.8"/>
+      <use href="#row" y="34.4"/>
+    </g>
+  </defs>
+  <g fill="#1996d0" transform="translate(6.4 20.6)"><use href="#wall"/></g>
+  <g fill="#f2a12a" transform="translate(65.6 20.6) scale(-1 1)"><use href="#wall"/></g>
+  <g fill="#1779b4" transform="translate(36 3.4)">
+    <use href="#row"/>
+    <use href="#row" x="-7.4" y="4.3"/>
+    <use href="#row" x="-14.8" y="8.6"/>
+    <use href="#row" x="-22.2" y="12.9"/>
+  </g>
+  <path d="M36 33.5v34.4" stroke="#2685a8" stroke-width="5.8" stroke-linecap="round" stroke-dasharray=".01 8.59"/>
+</svg>

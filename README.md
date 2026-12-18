@@ -1,72 +1,122 @@
-# SAFE-Reg
+<h1 align="center"><img src="fig/mark.svg" width="38" height="38" alt="" align="absmiddle"> SAFE-Reg</h1>
 
-**Structure-Aware Failure-Evading Zero-Shot Point Cloud Registration for Low-Overlap Scenes**
+<p align="center">
+  <strong>Structure-Aware Failure-Evading Zero-Shot<br>
+  Point Cloud Registration for Low&#8209;Overlap&nbsp;Scenes</strong>
+</p>
 
-Heran Hu, Kun Sun, Jiaqi Yang, Wenhe Liu · **BMVC 2026**
+<p align="center">
+  Heran&nbsp;Hu &nbsp;·&nbsp; Kun&nbsp;Sun &nbsp;·&nbsp; Jiaqi&nbsp;Yang &nbsp;·&nbsp; Wenhe&nbsp;Liu<br>
+  <strong>BMVC 2026</strong>
+</p>
 
-[Paper](https://www.bmva-archive.org.uk/bmvc/2026/assets/papers/00366.pdf) · [Supplement](https://www.bmva-archive.org.uk/bmvc/2026/assets/supplemental/00366.zip) · [DOI](https://doi.org/10.5244/C.40.83) · [Weights](MODEL_WEIGHTS.md) · [Protocol](PROTOCOL.md) · [BibTeX](SAFE-Reg.bib)
+<p align="center">
+  <a href="https://www.bmva-archive.org.uk/bmvc/2026/assets/papers/00366.pdf"><strong>Paper</strong></a> &emsp;
+  <a href="https://www.bmva-archive.org.uk/bmvc/2026/assets/supplemental/00366.zip">Supplement</a> &emsp;
+  <a href="https://doi.org/10.5244/C.40.83">DOI</a> &emsp;
+  <a href="MODEL_WEIGHTS.md">Weights</a> &emsp;
+  <a href="PROTOCOL.md">Protocol</a> &emsp;
+  <a href="SAFE-Reg.bib">BibTeX</a>
+</p>
 
-SAFE-Reg estimates a rigid transformation between two 3D scans. Repeated walls or furniture can give a wrong pose many votes. **StructRoute** uses local geometry to refine global descriptors. **Ambiguity-aware re-ranking** discounts redundant global votes when the leading poses have similar scores.
+<p align="center">
+  <a href="https://colab.research.google.com/github/0xhr/SAFE-Reg/blob/main/examples/registration.ipynb"><img src="fig/colab.svg" alt="Open in Colab"></a>
+  <a href="https://github.com/0xhr/SAFE-Reg/actions/workflows/cpu.yml"><img src="https://github.com/0xhr/SAFE-Reg/actions/workflows/cpu.yml/badge.svg?branch=main" alt="CPU registration tests"></a>
+</p>
 
-## Try it on CPU
+SAFE-Reg estimates the rigid transform between two scans, even when they share little geometry. Here, repeated furniture makes a wrong pose look plausible. Compare how the two scans meet at the back wall.
 
-The repository includes all three checkpoints. The demo generates a synthetic pair locally and prints the 4×4 source-to-target matrix and its errors. It needs no dataset, GPU, compiler or model download.
+| Baseline | SAFE-Reg |
+| :---: | :---: |
+| ![Baseline misaligns the two scans at the walls](fig/baseline.png) | ![SAFE-Reg aligns the room layout across both scans](fig/registered.png) |
+
+*Figure 1 from the paper.* On 3DLoMatch, SAFE-Reg achieved **76.71% RMSE Recall** without target-domain fine-tuning, **2.53 percentage points** above BUFFER-X. [See the evaluation protocol](#benchmark-on-cuda).
+
+[CPU quick start](#cpu-quick-start) · [Your own scans](#register-your-own-scans) · [Method](#method) · [Training](PROTOCOL.md#training-on-3dmatch) · [Citation](#citation)
+
+## CPU quick start
+
+[Open the interactive notebook](examples/registration.ipynb) to rotate the scans and switch between the input and the estimated alignment. All three checkpoints are included. The demo needs no dataset or GPU.
+
+**Local setup** · Python 3.11 on Linux or a Mac with Apple silicon.
 
 ```bash
-git clone https://github.com/0xhr/SAFE-Reg.git
+git clone --depth 1 https://github.com/0xhr/SAFE-Reg.git
 cd SAFE-Reg
 python3.11 -m venv .venv
 source .venv/bin/activate
-python -m pip install torch==2.6.0 -r requirements.txt
+python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+python -m pip install -r requirements.txt
 python demo.py
 ```
 
-On Linux without a GPU, install the CPU wheel first to skip the CUDA libraries:
-`python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu`.
-On headless Linux, Open3D may require `libgl1` and `libgomp1`.
+The demo generates a room, applies a known rigid motion and recovers a **4 × 4 source-to-target matrix**. Look for a translation close to `[0.15, -0.08, 0.02]` metres and near-zero rotation and translation errors. This full-overlap example checks your installation. The images above come from the paper.
 
-### Register your own scans
+<details>
+<summary>Installation checks and common issues</summary>
 
-```bash
-python demo.py source.ply target.ply --output transform.txt --aligned aligned.ply
-python demo.py scan1.pcd scan2.pcd --scene outdoor --output lidar.txt
-```
-
-Use PLY or PCD scans in metres. The default is the 3DMatch indoor configuration. For gravity-aligned outdoor LiDAR, use the KITTI configuration with `--scene outdoor`. For a column vector, **x_target = R x_source + t**. No initial pose or ground truth is required. Overlay `aligned.ply` on the target in a point cloud viewer to check the estimate. The CPU demo uses 128 anchors for the synthetic example and 384 for your own files. Increase `--anchors` for denser sampling. The synthetic example has full overlap and is a functional check only.
-
-![SAFE-Reg pipeline with cross-scale descriptor routing and ambiguity-aware pose selection](fig/SAFE-Reg.png)
-
-## Benchmark on CUDA
-
-Use a fresh Python 3.11 environment on Linux with an NVIDIA GPU, CUDA Toolkit 12.4 (`nvcc` on PATH), Git and a compatible C++ compiler. The installer uses the active environment and builds PointNet2. It does not install system packages.
-
-```bash
-./scripts/install_cuda.sh
-python demo.py --device cuda
-python test.py --dataset 3DLoMatch --root_dir ../datasets --max_samples 1 --verbose
-python test.py --dataset 3DLoMatch --root_dir ../datasets
-```
-
-Prepare [the dataset layout](dataset/README.md) before running `test.py`. The root should contain `ThreeDMatch/`. Use `DATA_ROOT=../datasets ./scripts/eval_all.sh` only if you have all eleven benchmarks. For CUDA 11.8, the alternative installer is `./scripts/install_cuda.sh cu118`.
-
-**Published results** (Table 1, train on 3DMatch):
-
-| Method | 3DLoMatch RMSE Recall |
-| --- | ---: |
-| BUFFER-X | 74.18% |
-| SAFE-Reg | **76.71%** |
-
-These measurements come from the paper. The released weights are unchanged. We have not rerun the full benchmark with this code. See the [implementation notes](PROTOCOL.md) for the evaluation protocol, training instructions and differences from earlier snapshots.
-
-## Check your installation
+- On headless Linux, Open3D may require the system libraries `libgl1` and `libgomp1`.
+- If a model stage fails to load, compare its [SHA-256 checksum](MODEL_WEIGHTS.md) with the released file.
+- Run the CPU tests to check checkpoint loading, sampling, routing, re-ranking and end-to-end registration.
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-The tests cover both routing and re-ranking, checkpoint loading, sampling and a CPU registration with a known transformation. See [weight checksums](MODEL_WEIGHTS.md) if loading fails.
+</details>
+
+## Register your own scans
+
+Supply two PLY or PCD files in **metres**, source first. No initial pose or ground truth is required.
+
+```bash
+# Indoor scans
+python demo.py source.ply target.ply --output transform.txt --aligned aligned.ply
+
+# Gravity-aligned outdoor LiDAR
+python demo.py scan1.pcd scan2.pcd --scene outdoor --output lidar.txt
+```
+
+For column vectors, **x_target = R x_source + t**. Overlay `aligned.ply` on the original **target** to check the result. The default configuration is 3DMatch indoors and KITTI outdoors. The CPU demo uses 128 anchors for the built-in pair and 384 for your files. Increase `--anchors` for denser sampling.
+
+## Method
+
+**StructRoute** compares curvature, planarity, density and fitting residual across scales to decide where local geometry should refine a global descriptor. **Ambiguity-aware re-ranking** discounts repeated votes for a pose when the leading hypotheses are close and their evidence conflicts.
+
+![SAFE-Reg pipeline showing descriptor routing, hypothesis generation and pose re-ranking](fig/SAFE-Reg.png)
+
+[Model implementation](models/BUFFERX.py) · [Equations and ablations](PROTOCOL.md) · [Two-stage training](PROTOCOL.md#training-on-3dmatch)
+
+## Benchmark on CUDA
+
+Table 1 of the [BMVC paper](https://doi.org/10.5244/C.40.83) reports the following results after training on 3DMatch and testing on 3DLoMatch.
+
+| Method | RMSE Recall ↑ | Gain |
+| :--- | ---: | ---: |
+| BUFFER-X | 74.18% | — |
+| **SAFE-Reg** | **76.71%** | **+2.53 pp** |
+
+The released weights are unchanged. We have not rerun the full benchmark with this code. See the [implementation notes](PROTOCOL.md) for differences from earlier snapshots.
+
+**1. Install** in a fresh Python 3.11 environment on Linux with an NVIDIA GPU, CUDA Toolkit 12.4 (`nvcc` on PATH), Git and a compatible C++ compiler. The installer builds PointNet2 in the active environment. For CUDA 11.8, use `./scripts/install_cuda.sh cu118` instead.
+
+```bash
+./scripts/install_cuda.sh
+python demo.py --device cuda
+```
+
+**2. Prepare [3DLoMatch](dataset/README.md#2-3dlomatch)** under `../datasets/ThreeDMatch/`. Check one pair first, then run the full split.
+
+```bash
+python test.py --dataset 3DLoMatch --root_dir ../datasets --max_samples 1 --verbose
+python test.py --dataset 3DLoMatch --root_dir ../datasets
+```
+
+**3. Read the full-run RMSE Recall** averaged over scenes. A one-pair run checks execution only. With all [eleven benchmarks](dataset/README.md) prepared, run `DATA_ROOT=../datasets ./scripts/eval_all.sh`.
 
 ## Citation
+
+If you use SAFE-Reg, please cite the [BMVC 2026 paper](https://doi.org/10.5244/C.40.83). [BibTeX file](SAFE-Reg.bib) or use GitHub’s **Cite this repository** menu.
 
 ```bibtex
 @inproceedings{hu2026safereg,
@@ -82,6 +132,6 @@ The tests cover both routing and re-ranking, checkpoint loading, sampling and a 
 
 ## Credits and license
 
-Built on [BUFFER-X](https://github.com/MIT-SPARK/BUFFER-X) (ICCV 2025). Please cite the upstream work as appropriate. [TurboReg](external/TurboReg) is optional and disabled by default.
+SAFE-Reg builds on [BUFFER-X](https://github.com/MIT-SPARK/BUFFER-X) (ICCV 2025). Please cite the upstream work as appropriate. [TurboReg](external/TurboReg) is optional and disabled by default.
 
 [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Dataset terms](DATASET_LICENSES.md)
