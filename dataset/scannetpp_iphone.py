@@ -127,6 +127,7 @@ class ScannetppIphoneDataset(Data.Dataset):
             "src_id": src_id,
             "tgt_id": tgt_id,
             "voxel_size": ds_size,
+            "first_voxel_size": float(self.config.data.downsample),
             "dataset_name": self.config.data.dataset,
             "sphericity": sphericity,
             "is_aligned_to_global_z": is_aligned_to_global_z,

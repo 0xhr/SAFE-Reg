@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "Please cite the BMVC 2026 paper if you use SAFE-Reg."
+title: SAFE-Reg
+type: software
+authors: &authors
+  - given-names: Heran
+    family-names: Hu
+  - given-names: Kun
+    family-names: Sun
+  - given-names: Jiaqi
+    family-names: Yang
+  - given-names: Wenhe
+    family-names: Liu
+repository-code: https://github.com/0xhr/SAFE-Reg
+license: MIT
+preferred-citation:
+  type: conference-paper
+  title: "SAFE-Reg: Structure-Aware Failure-Evading Zero-Shot Point Cloud Registration for Low-Overlap Scenes"
+  authors: *authors
+  collection-title: Proceedings of the British Machine Vision Conference 2026
+  year: 2026
+  doi: 10.5244/C.40.83

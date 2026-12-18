@@ -37,15 +37,23 @@ def collate_fn_descriptor(list_data, config):
     - Used only during training as sampled keypoints for patch-based supervision.
     - Always downsampled using config-specified voxel size.
     """
+    def first_level(key):
+        cloud = torch.as_tensor(list_data[key], dtype=torch.float32)
+        limit = config.data.max_numPts
+        if len(cloud) > limit:
+            cloud = cloud[torch.randperm(len(cloud))[:limit]]
+        return cloud
+
     dict_inputs = {
-        "src_fds_pcd": torch.tensor(list_data["src_fds_pts"], dtype=torch.float32),
-        "tgt_fds_pcd": torch.tensor(list_data["tgt_fds_pts"], dtype=torch.float32),
+        "src_fds_pcd": first_level("src_fds_pts"),
+        "tgt_fds_pcd": first_level("tgt_fds_pts"),
         "src_sds_pcd": torch.tensor(src_sds[:, :3], dtype=torch.float32),
         "tgt_sds_pcd": torch.tensor(tgt_sds[:, :3], dtype=torch.float32),
         "relt_pose": torch.tensor(list_data["relt_pose"], dtype=torch.float32),
         "src_id": src_id,
         "tgt_id": tgt_id,
         "voxel_sizes": batched_voxel_sizes,
+        "first_voxel_size": list_data["first_voxel_size"],
         "dataset_names": batched_dataset_names,
         "sphericity": batched_sphericity,
         "is_aligned_to_global_z": list_data["is_aligned_to_global_z"],

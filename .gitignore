@@ -35,3 +35,5 @@ snapshot/**
 !snapshot/safereg/Desc/best.pth
 !snapshot/safereg/Pose/best.pth
 !snapshot/safereg/FASC/best.pth
+
+.venv/

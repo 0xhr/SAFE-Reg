@@ -3,8 +3,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 import models.patchnet as pn
 from models.patch_embedder import MiniSpinNet
-import pointnet2_ops.pointnet2_utils as pnt2
-from knn_cuda import KNN
+from utils import point_ops as pnt2
 from utils.SE3 import transform, integrate_trans
 from einops import rearrange
 import kornia.geometry.conversions as Convert
@@ -73,7 +72,7 @@ class CostVolume(nn.Module):
         Des1 = rearrange(Des1, "b c k n l -> b c n k l")
         Des2 = Des2.unsqueeze(2)
         cost = Des1 - Des2
-        cost = self.conv(cost).squeeze()
+        cost = self.conv(cost).reshape(Des1.shape[0], self.azi_n)
         prob = F.softmax(cost, dim=-1)
         ind = torch.sum(prob * torch.arange(0, self.azi_n)[None].to(prob.device), dim=-1)
         return ind
@@ -153,9 +152,9 @@ class BufferX(nn.Module):
         self.FASC = SafeFASCCalibrator(config)
         oracle_cfg = getattr(getattr(config, "test", None), "oracle_veto", {})
         gate_hidden_dim = oracle_cfg.get("hidden_dim", 16)
-        self.oracle_alpha = float(oracle_cfg.get("alpha", 1.0))
+        self.oracle_alpha = float(oracle_cfg.get("alpha", 0.5))
         self.oracle_temperature = float(oracle_cfg.get("temperature", 1.0))
-        self.oracle_adapter_enabled = bool(oracle_cfg.get("adapter_enabled", False))
+        self.oracle_adapter_enabled = bool(oracle_cfg.get("adapter_enabled", True))
         self.oracle_cues = normalize_structroute_cues(
             oracle_cfg.get("cues", list(STRUCTROUTE_BASE_CUES))
         )
@@ -193,18 +192,9 @@ class BufferX(nn.Module):
         self.scale_reliability_use_planarity = bool(scale_rel_cfg.get("use_planarity", False))
         self.scale_reliability_use_density = bool(scale_rel_cfg.get("use_density", True))
         self.scale_reliability_use_residual = bool(scale_rel_cfg.get("use_residual", True))
-        self.scale_reliability_use_parent_budget = bool(
-            scale_rel_cfg.get("use_parent_budget", True)
-        )
         self.scale_reliability_q_hf_topk = int(scale_rel_cfg.get("q_hf_topk", 4))
         self.scale_reliability_tau_margin = float(scale_rel_cfg.get("tau_margin", 0.05))
-        self.scale_reliability_tau_count = float(scale_rel_cfg.get("tau_count", 16.0))
-        self.scale_reliability_alpha_max = float(scale_rel_cfg.get("alpha_max", 0.5))
-        self.scale_reliability_budget_eps = float(scale_rel_cfg.get("budget_eps", 1e-6))
-        self.scale_reliability_penalty_alpha = float(scale_rel_cfg.get("penalty_alpha", 0.05))
-        self.scale_reliability_penalty_alpha_max = float(
-            scale_rel_cfg.get("penalty_alpha_max", 0.05)
-        )
+        self.scale_reliability_tau_count = float(scale_rel_cfg.get("tau_count", 8.0))
         self.scale_reliability_gate_topk = int(scale_rel_cfg.get("gate_topk", 8))
         self.scale_reliability_tau_C = float(scale_rel_cfg.get("tau_C", 0.20))
         self.scale_reliability_tau_M = float(scale_rel_cfg.get("tau_M", 0.04))
@@ -243,7 +233,7 @@ class BufferX(nn.Module):
         proj_t = proj_t.squeeze()
         z_axis = z_axis.squeeze()
         dev_angle = torch.acos(F.cosine_similarity(s_rand_axis, proj_t).clamp(min=-1, max=1))
-        sign = torch.sum(torch.cross(s_rand_axis, proj_t) * z_axis, dim=-1) < 0
+        sign = torch.sum(torch.cross(s_rand_axis, proj_t, dim=-1) * z_axis, dim=-1) < 0
         dev_angle[sign] = 2 * np.pi - dev_angle[sign]
         if integer:
             lable = torch.round(dev_angle * self.config.patch.azi_n / (2 * np.pi))
@@ -434,25 +424,18 @@ class BufferX(nn.Module):
             #################################
             # Multi-scale patch embedder
             #################################
-            ss_kpts_raw_list = [None] * num_scales
-            tt_kpts_raw_list = [None] * num_scales
             per_scale_debug = []
 
             # Furthest point sampling
             desc_timer = Timer()
             desc_timer.tic()
-            for i, des_r in enumerate(des_r_list):
-                s_pts_flipped, t_pts_flipped = (
-                    src_fds_pcd[None].transpose(1, 2).contiguous(),
-                    tgt_fds_pcd[None].transpose(1, 2).contiguous(),
-                )
-                s_fps_idx = pnt2.furthest_point_sample(src_fds_pcd[None], num_fps)
-                t_fps_idx = pnt2.furthest_point_sample(tgt_fds_pcd[None], num_fps)
-
-                kpts1 = pnt2.gather_operation(s_pts_flipped, s_fps_idx).transpose(1, 2).contiguous()
-                kpts2 = pnt2.gather_operation(t_pts_flipped, t_fps_idx).transpose(1, 2).contiguous()
-                ss_kpts_raw_list[i] = kpts1
-                tt_kpts_raw_list[i] = kpts2
+            # StructRoute compares the same FPS anchor at every radius.
+            s_fps_idx = pnt2.furthest_point_sample(src_fds_pcd[None], num_fps)
+            t_fps_idx = pnt2.furthest_point_sample(tgt_fds_pcd[None], num_fps)
+            kpts1 = pnt2.gather_operation(s_pts_flipped, s_fps_idx).transpose(1, 2).contiguous()
+            kpts2 = pnt2.gather_operation(t_pts_flipped, t_fps_idx).transpose(1, 2).contiguous()
+            ss_kpts_raw_list = [kpts1] * num_scales
+            tt_kpts_raw_list = [kpts2] * num_scales
 
             ss_des_list = [None] * num_scales
             tt_des_list = [None] * num_scales
@@ -555,7 +538,7 @@ class BufferX(nn.Module):
                 azi_R = Convert.axis_angle_to_rotation_matrix(angle_axis)
 
                 R = tt_R @ azi_R @ ss_R.transpose(-1, -2)
-                t = tt_kpts - (R @ ss_kpts.unsqueeze(-1)).squeeze()
+                t = tt_kpts - (R @ ss_kpts.unsqueeze(-1)).squeeze(-1)
                 R_list[i] = R
                 t_list[i] = t
                 ss_kpts_list[i] = ss_kpts
@@ -591,21 +574,23 @@ class BufferX(nn.Module):
                 / cfg.patch.azi_n
                 * cfg.match.inlier_th
             )
-            sign = diffs < thr[None]
+            # Rank, diagnose and verify the same inliers (Appendix C).
+            use_sds = getattr(cfg.match, "use_sds", False)
+            multi_ransac_k = getattr(cfg.match, "multi_ransac_k", 1)
+            scoring_th = getattr(cfg.match, "scoring_dist_th", cfg.match.dist_th)
+            fixed = (cfg.stage == "FASC" or multi_ransac_k > 1
+                     or (getattr(cfg.match, "multi_hyp_k", 1) > 1 and not use_sds))
+            sign = diffs < scoring_th if fixed else diffs < thr[None]
             raw_inlier_num = torch.sum(sign, dim=-1)
             raw_best_ind = torch.argmax(raw_inlier_num).item()
-            weighted_consensus, score_debug = self.score_consensus_with_scale_reliability(
-                sign,
-                corr_weights,
-                corr_parent_ids,
-                corr_parent_q_amb,
-                corr_is_global,
-                scale_rel_debug,
-                raw_inlier_num,
+            weighted_consensus, score_debug, components = self.score_consensus_with_scale_reliability(
+                sign, corr_weights, corr_parent_ids, corr_parent_q_amb, corr_is_global,
+                scale_rel_debug, raw_inlier_num, return_components=True,
             )
-
-            # SDS-based hypothesis selection (if enabled)
-            use_sds = getattr(cfg.match, 'use_sds', False)
+            if cfg.stage == "FASC":
+                return self.build_fasc_training_output(
+                    R, t, weighted_consensus, components, data_source
+                )
             if use_sds:
                 sds_top_k = getattr(cfg.match, 'sds_top_k', 256)
                 sds_min_inliers = getattr(cfg.match, 'sds_min_inliers', 10)
@@ -617,43 +602,6 @@ class BufferX(nn.Module):
                 )
             else:
                 best_ind = torch.argmax(weighted_consensus).item()
-
-            # Multi-hypothesis selection: evaluate all hypotheses' raw poses
-            # on full correspondence set with fixed threshold
-            multi_hyp_k = getattr(cfg.match, 'multi_hyp_k', 1)
-            if self.config.stage == "FASC" and not use_sds:
-                scoring_th = getattr(cfg.match, 'scoring_dist_th', cfg.match.dist_th)
-                fixed_sign = diffs < scoring_th
-                fixed_raw_inlier_num = torch.sum(fixed_sign, dim=-1)
-                fixed_inlier_num, _, score_components = self.score_consensus_with_scale_reliability(
-                    fixed_sign,
-                    corr_weights,
-                    corr_parent_ids,
-                    corr_parent_q_amb,
-                    corr_is_global,
-                    scale_rel_debug,
-                    fixed_raw_inlier_num,
-                    return_components=True,
-                )
-                return self.build_fasc_training_output(
-                    R, t, fixed_inlier_num, score_components, data_source
-                )
-            if multi_hyp_k > 1 and not use_sds:
-                scoring_th = getattr(cfg.match, 'scoring_dist_th', cfg.match.dist_th)
-                fixed_sign = diffs < scoring_th
-                fixed_raw_inlier_num = torch.sum(fixed_sign, dim=-1)
-                fixed_score_result = self.score_consensus_with_scale_reliability(
-                    fixed_sign,
-                    corr_weights,
-                    corr_parent_ids,
-                    corr_parent_q_amb,
-                    corr_is_global,
-                    scale_rel_debug,
-                    fixed_raw_inlier_num,
-                    return_components=False,
-                )
-                fixed_inlier_num, _ = fixed_score_result
-                best_ind = torch.argmax(fixed_inlier_num).item()
 
             # Overlap verification: verify top-N hypotheses using full-cloud overlap
             verify_top_n = getattr(cfg.match, 'verify_top_n', 0)
@@ -670,11 +618,7 @@ class BufferX(nn.Module):
                 stride_v = max(1, len(src_np_v) // 5000)
                 src_sub = src_np_v[::stride_v]
 
-                # Select top-N by best available scoring
-                if multi_hyp_k > 1 and not use_sds:
-                    score_v = fixed_inlier_num
-                else:
-                    score_v = weighted_consensus
+                score_v = weighted_consensus
                 n_verify = min(verify_top_n, len(score_v))
                 top_indices = torch.topk(score_v, n_verify).indices
 
@@ -741,7 +685,6 @@ class BufferX(nn.Module):
                     init_pose = init_pose.detach().cpu().numpy()
             else:
                 # === RANSAC Registration ===
-                multi_ransac_k = getattr(cfg.match, 'multi_ransac_k', 1)
 
                 ss_np = ss_kpts.detach().cpu().numpy()
                 tt_np = tt_kpts.detach().cpu().numpy()
@@ -749,25 +692,12 @@ class BufferX(nn.Module):
                 pcd1 = make_open3d_point_cloud(tt_np, [0, 0.651, 0.929])
 
                 if multi_ransac_k > 1:
-                    # Multi-hypothesis RANSAC: run RANSAC on top-K hypotheses' inlier sets
-                    scoring_th = getattr(cfg.match, 'scoring_dist_th', cfg.match.dist_th)
-                    fixed_sign = diffs < scoring_th
-                    fixed_raw_scores = torch.sum(fixed_sign, dim=-1)
-                    fixed_scores, _ = self.score_consensus_with_scale_reliability(
-                        fixed_sign,
-                        corr_weights,
-                        corr_parent_ids,
-                        corr_parent_q_amb,
-                        corr_is_global,
-                        scale_rel_debug,
-                        fixed_raw_scores,
-                    )
-                    k = min(multi_ransac_k, len(fixed_scores))
-                    top_k_indices = torch.topk(fixed_scores, k).indices
+                    k = min(multi_ransac_k, len(weighted_consensus))
+                    top_k_indices = torch.topk(weighted_consensus, k).indices
 
                     best_ransac_pose = None
                     best_ransac_score = -1
-                    iter_per_hyp = max(5000, cfg.match.iter_n // multi_ransac_k)
+                    iter_per_hyp = cfg.match.iter_n // multi_ransac_k
 
                     for hyp_idx in top_k_indices:
                         hyp_inlier_ind = torch.where(sign[hyp_idx])[0].detach().cpu().numpy()
@@ -793,8 +723,8 @@ class BufferX(nn.Module):
 
                         # Evaluate RANSAC result on full correspondence set
                         T = result.transformation
-                        ransac_R = torch.FloatTensor(T[:3, :3]).cuda()
-                        ransac_t = torch.FloatTensor(T[:3, 3]).cuda()
+                        ransac_R = ss_kpts.new_tensor(T[:3, :3])
+                        ransac_t = ss_kpts.new_tensor(T[:3, 3])
                         transformed = ss_kpts @ ransac_R.T + ransac_t
                         ransac_diffs = torch.sqrt(
                             torch.sum((transformed - tt_kpts) ** 2, dim=-1))
@@ -833,7 +763,7 @@ class BufferX(nn.Module):
             ransac_timer.toc()
 
             if cfg.test.pose_refine is True:
-                init_pose_tensor = torch.FloatTensor(init_pose.copy()[None]).cuda()
+                init_pose_tensor = ss_kpts.new_tensor(init_pose.copy()[None])
                 pose = self.post_refinement(init_pose_tensor, ss_kpts[None], tt_kpts[None])
                 pose = pose[0].detach().cpu().numpy()
             else:
@@ -847,7 +777,7 @@ class BufferX(nn.Module):
                 _icp_start = _time.time()
                 src_np = src_fds_pcd.detach().cpu().numpy()
                 tgt_np = tgt_fds_pcd.detach().cpu().numpy()
-                voxel_sz = cfg.data.voxel_size_0
+                voxel_sz = float(data_source["first_voxel_size"])
                 tau_trim = voxel_sz * 3  # Bidirectional NN trim threshold
 
                 # Transform source using current pose to find overlap region
@@ -890,12 +820,13 @@ class BufferX(nn.Module):
                     post_eval = o3d.pipelines.registration.evaluate_registration(
                         src_pcd_icp, tgt_pcd_icp, voxel_sz * 2, icp_result.transformation)
 
-                    # Accept ICP only if fitness doesn't drop AND RMSE doesn't increase significantly
+                    # Appendix C acceptance limits
                     if post_eval.fitness >= pre_eval.fitness * 0.9 and \
-                       (post_eval.inlier_rmse <= pre_eval.inlier_rmse * 1.1 or pre_eval.inlier_rmse == 0):
+                       post_eval.inlier_rmse <= pre_eval.inlier_rmse * 1.1:
                         pose = icp_result.transformation
-              except Exception:
-                pass  # ICP failed, keep RANSAC pose
+              except RuntimeError as exc:
+                import warnings
+                warnings.warn(f"ICP failed, retaining the initial pose: {exc}")
             times = [desc_timer.diff, pose_time_total, ransac_timer.diff]
             
             # Return diagnostic pack if requested
@@ -1035,24 +966,16 @@ class BufferX(nn.Module):
         if values.numel() == 0:
             return torch.zeros(num_parents, device=values.device, dtype=values.dtype)
         parent_ids = parent_ids.to(device=values.device, dtype=torch.long)
-        counts = torch.zeros(num_parents, device=values.device, dtype=values.dtype)
-        counts.scatter_add_(0, parent_ids, torch.ones_like(values))
-
-        work = values.clone()
-        neg_inf = torch.full_like(work, -float("inf"))
-        top_sum = torch.zeros(num_parents, device=values.device, dtype=values.dtype)
-        for _ in range(max(int(k), 1)):
-            top = torch.full(
-                (num_parents,), -float("inf"), device=values.device, dtype=values.dtype
-            )
-            top.scatter_reduce_(0, parent_ids, work, reduce="amax", include_self=True)
-            top = torch.where(torch.isfinite(top), top, torch.zeros_like(top))
-            top_sum = top_sum + top
-            selected = work == top[parent_ids]
-            work = torch.where(selected, neg_inf, work)
-
-        denom = torch.clamp(counts, min=1.0, max=float(max(int(k), 1)))
-        return torch.where(counts > 0, top_sum / denom, torch.zeros_like(top_sum))
+        # Stable grouping after a descending sort preserves repeated maxima.
+        order = values.argsort(descending=True)
+        order = order[parent_ids[order].argsort(stable=True)]
+        parents = parent_ids[order]
+        counts = torch.bincount(parents, minlength=num_parents)
+        starts = counts.cumsum(0) - counts
+        keep = torch.arange(values.numel(), device=values.device) - starts[parents] < k
+        sums = values.new_zeros(num_parents)
+        sums.scatter_add_(0, parents[keep], values[order[keep]])
+        return sums / counts.clamp(min=1, max=k)
 
     def compute_descriptor_ambiguity(self, desc):
         num_desc = desc.shape[0]
@@ -1324,8 +1247,7 @@ class BufferX(nn.Module):
             hard_neg_idx = torch.argmax(hard_neg_metric).long()
             neg_score = top_scores[hard_neg_idx]
         else:
-            hard_neg_idx = good_idx
-            neg_score = top_scores[good_idx].detach()
+            return None  # No distinct negative for the ranking loss.
         margin = torch.tensor(2.0, device=R.device, dtype=R.dtype)
         rank_loss = F.relu(neg_score - pos_score + margin)
 
@@ -1479,8 +1401,8 @@ class BufferX(nn.Module):
                 conflict = torch.topk(pair_q_amb, k=k).values.mean()
 
             gate_active = bool(
-                conflict.item() > self.scale_reliability_tau_C
-                and margin.item() < self.scale_reliability_tau_M
+                conflict > self.scale_reliability_tau_C
+                and margin < self.scale_reliability_tau_M
             )
             final_scores = base_scores
             penalty = torch.zeros_like(base_scores)
@@ -1519,58 +1441,9 @@ class BufferX(nn.Module):
                 return final_scores, score_debug, components
             return final_scores, score_debug
 
-        if (
-            scale_rel_debug is None
-            or scale_rel_debug.get("mode") != "fasc"
-            or not self.scale_reliability_use_parent_budget
-            or corr_parent_ids.numel() == 0
-        ):
-            if record_debug:
-                scale_rel_debug.update(score_debug)
-                scale_rel_debug["score_debug"] = copy.deepcopy(score_debug)
-            if return_components:
-                return base_scores, score_debug, components
-            return base_scores, score_debug
-
-        unique_parent_ids, inverse = torch.unique(corr_parent_ids, return_inverse=True)
-        budgeted = torch.zeros_like(base_scores)
-        before_masses = []
-        after_masses = []
-        for parent_pos in range(unique_parent_ids.numel()):
-            mask = inverse == parent_pos
-            parent_weight = corr_weights[mask]
-            parent_mass = parent_weight.sum()
-            parent_q_amb = corr_parent_q_amb[mask].mean()
-            alpha = self.scale_reliability_alpha_max * parent_q_amb
-            denom = torch.pow(torch.clamp(parent_mass, min=1.0), alpha)
-            parent_score = torch.sum(sign[:, mask].float() * parent_weight[None], dim=-1) / denom
-            budgeted = budgeted + parent_score
-            before_masses.append(parent_mass)
-            after_masses.append(parent_mass / denom)
-
-        before_tensor = torch.stack(before_masses) if before_masses else torch.zeros(1, device=sign.device)
-        after_tensor = torch.stack(after_masses) if after_masses else torch.zeros(1, device=sign.device)
-        score_debug.update(
-            {
-                "top_hypothesis_score_after_weighting": float(budgeted.max().item()),
-                "top_hypothesis_score_weighted_no_budget": float(weighted_no_budget.max().item()),
-                "parent_vote_mass_before_mean": float(before_tensor.mean().item()),
-                "parent_vote_mass_after_mean": float(after_tensor.mean().item()),
-                "parent_vote_mass_before_max": float(before_tensor.max().item()),
-                "parent_vote_mass_after_max": float(after_tensor.max().item()),
-            }
-        )
-        if record_debug:
-            scale_rel_debug.update(score_debug)
-            scale_rel_debug["score_debug"] = copy.deepcopy(score_debug)
         if return_components:
-            return budgeted, score_debug, {
-                "base_scores": base_scores,
-                "penalty": torch.zeros_like(base_scores),
-                "final_scores": budgeted,
-                "gate_active": False,
-            }
-        return budgeted, score_debug
+            return base_scores, score_debug, components
+        return base_scores, score_debug
 
     def compute_scale_reliability_corr_weights(
         self, scale_rel_debug, list_idx, s_mids, t_mids, device
@@ -1767,10 +1640,15 @@ class BufferX(nn.Module):
             "residual": residual_gain,
         }
 
+        if all(name in signals for name in self.oracle_cues):
+            return signals
+
         global_cov = self.compute_hackel_covariance_cues(global_pack)
         local_cov = self.compute_hackel_covariance_cues(local_pack)
         if global_cov is not None and local_cov is not None:
             for name in STRUCTROUTE_HACKEL_CUES:
+                if name in signals:  # Never overwrite the paper’s planarity cue.
+                    continue
                 if name in ("sum", "omnivariance", "eigenentropy"):
                     signals[name] = (local_cov[name] - global_cov[name]) / (
                         global_cov[name].abs() + eps
@@ -1862,12 +1740,12 @@ class BufferX(nn.Module):
         # mutual knn
         ref = tgt_des.unsqueeze(0)
         query = src_des.unsqueeze(0)
-        s_dis, s_idx = KNN(k=1, transpose_mode=True)(ref, query)
+        s_dis, s_idx = pnt2.nearest_neighbor(ref, query)
         sourceNNidx = s_idx[0, :, 0].detach().cpu().numpy()
 
         ref = src_des.unsqueeze(0)
         query = tgt_des.unsqueeze(0)
-        t_dis, t_idx = KNN(k=1, transpose_mode=True)(ref, query)
+        t_dis, t_idx = pnt2.nearest_neighbor(ref, query)
         targetNNidx = t_idx[0, :, 0].detach().cpu().numpy()
 
         # find mutual correspondences
@@ -1889,9 +1767,9 @@ class BufferX(nn.Module):
         # knn
         ref = target.unsqueeze(0)
         query = source.unsqueeze(0)
-        s_dis, s_idx = KNN(k=1, transpose_mode=True)(ref, query)
+        s_dis, s_idx = pnt2.nearest_neighbor(ref, query)
         sourceNNidx = s_idx[0]
-        min_ind = torch.cat([torch.arange(source.shape[0])[:, None].cuda(), sourceNNidx], dim=-1)
+        min_ind = torch.cat([torch.arange(source.shape[0], device=source.device)[:, None], sourceNNidx], dim=-1)
         min_val = s_dis.view(-1)
         match_inds = min_ind[min_val < search_voxel_size]
 
@@ -2070,6 +1948,6 @@ def density_aware_radius_estimation(
             else:
                 break  # Close enough to the percentage
 
-        des_r_values.append(round(des_r, 2))  # Round to 2 decimal places for consistency
+        des_r_values.append(max(round(des_r, 2), 0.01))  # Round to 2 decimal places for consistency
 
     return des_r_values

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+cd "$(dirname "$0")/.."
 EXPERIMENT_ID="${1:-safereg}"
 DATA_ROOT="${DATA_ROOT:-../datasets}"
 

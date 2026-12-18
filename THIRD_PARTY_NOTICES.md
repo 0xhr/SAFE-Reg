@@ -6,5 +6,5 @@
 | TurboReg (reduced subset) | https://github.com/Laka-3DV/TurboReg, `827025f370d3dbf4fd7ae35b3c9a21d25d24043e` | MIT; see `external/TurboReg/LICENSE` | Optional robust-registration backend |
 | nanoflann | https://github.com/jlblancoc/nanoflann (vendored header; revision not recorded upstream) | BSD | KD-tree neighbor search |
 | PointNet2 PyTorch | https://github.com/erikwijmans/Pointnet2_PyTorch, `b5ceb6d9ca0467ea34beb81023f96ee82228f626` | MIT | Optional installation dependency |
-| KNN-CUDA | https://github.com/unlimblue/KNN_CUDA, release `0.2` | Check upstream license | CUDA nearest neighbors |
+| PointNet2 PyTorch (CUDA 12.4 fork) | https://github.com/LucasColas/Pointnet2_PyTorch, `cc9068764276c039921b940260a2a44b178a7f7d` | See upstream license | CUDA sampling and grouping |
 | cpp wrappers | SAFE-Reg `cpp_wrappers/` (BUFFER-X-derived) | See source notices | Subsampling and neighbor bindings |

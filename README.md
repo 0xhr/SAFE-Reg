@@ -1,134 +1,86 @@
-<div align="center">
-  <h1>SAFE-Reg</h1>
-  <p><strong>Reliable zero-shot point cloud registration across diverse scenes</strong></p>
-  <p>
-    <a href="https://github.com/0xhr/SAFE-Reg"><img src="https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white" alt="Python"></a>
-    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="MIT License"></a>
-  </p>
-</div>
+# SAFE-Reg
 
-SAFE-Reg extends [BUFFER-X](https://github.com/MIT-SPARK/BUFFER-X) with a robust
-estimator, structure-aware descriptor routing (StructRoute), and reliability-aware
-hypothesis re-ranking. This repository is the flattened paper-release snapshot and
-includes the final checkpoints used for evaluation.
+**Structure-Aware Failure-Evading Zero-Shot Point Cloud Registration for Low-Overlap Scenes**
 
-## Installation
+Heran Hu, Kun Sun, Jiaqi Yang, Wenhe Liu · **BMVC 2026**
 
-Clone the repository and run the installer matching your CUDA/Python environment:
+[Paper](https://www.bmva-archive.org.uk/bmvc/2026/assets/papers/00366.pdf) · [Supplement](https://www.bmva-archive.org.uk/bmvc/2026/assets/supplemental/00366.zip) · [DOI](https://doi.org/10.5244/C.40.83) · [Weights](MODEL_WEIGHTS.md) · [Protocol](PROTOCOL.md) · [BibTeX](SAFE-Reg.bib)
+
+SAFE-Reg estimates a rigid transformation between two 3D scans. Repeated walls or furniture can give a wrong pose many votes. **StructRoute** uses local geometry to refine global descriptors. **Ambiguity-aware re-ranking** discounts redundant global votes when the leading poses have similar scores.
+
+## Try it on CPU
+
+The repository includes all three checkpoints. The demo generates a synthetic pair locally and prints the 4×4 source-to-target matrix and its errors. It needs no dataset, GPU, compiler or model download.
 
 ```bash
 git clone https://github.com/0xhr/SAFE-Reg.git
 cd SAFE-Reg
-./scripts/install_py3_10_cuda11_8.sh
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install torch==2.6.0 -r requirements.txt
+python demo.py
 ```
 
-Alternative installers for Python 3.8/CUDA 11.1 and Python 3.11/CUDA 12.4 are
-available in `scripts/`.
+On Linux without a GPU, install the CPU wheel first to skip the CUDA libraries:
+`python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu`.
+On headless Linux, Open3D may require `libgl1` and `libgomp1`.
 
-The Python-only runtime dependencies are also listed in `requirements.txt` for
-users who manage PyTorch, CUDA, KNN-CUDA, and PointNet2 separately.
-
-Compile the point-cloud wrappers after installing dependencies:
+### Register your own scans
 
 ```bash
-./cpp_wrappers/compile_wrappers.sh
+python demo.py source.ply target.ply --output transform.txt
 ```
 
-## Data
+Use indoor PLY or PCD scans in metres. For a column vector, **x_target = R x_source + t**. No initial pose or ground truth is required. Check the alignment visually before using it downstream. The CPU demo uses 128 anchors for speed. Increase `--anchors` for denser sampling. The synthetic example has full overlap and is a functional check only.
 
-Place datasets in a directory adjacent to the repository, or pass a custom path
-with `--root_dir`. Dataset layouts and ScanNet++ preprocessing instructions are in
-[`dataset/README.md`](dataset/README.md).
+![SAFE-Reg pipeline with cross-scale descriptor routing and ambiguity-aware pose selection](fig/SAFE-Reg.png)
 
-```text
-parent/
-  SAFE-Reg/
-  datasets/
-    ThreeDMatch/
-    tiers_indoor/
-    kitti/
-    WOD/
-    helipr_kaist05/
-    kimera-multi/
-    ETH/
-    newer-college/
-```
+## Benchmark on CUDA
 
-## Evaluation
-
-The final weights are included in `snapshot/safereg`. A single-dataset evaluation
-can be run with:
+Use a fresh Python 3.11 environment on Linux with an NVIDIA GPU, CUDA Toolkit 12.4 (`nvcc` on PATH), Git and a compatible C++ compiler. The installer uses the active environment and builds PointNet2. It does not install system packages.
 
 ```bash
-python test.py \
-  --dataset 3DLoMatch \
-  --root_dir ../datasets \
-  --experiment_id safereg \
-  --backend_profile current \
-  --structroute_enabled \
-  --oracle_veto_tau 0.01 \
-  --scale_reliability \
-  --scale_reliability_mode fasc \
-  --scale_reliability_tau_M 0.04 \
-  --verbose
+./scripts/install_cuda.sh
+python demo.py --device cuda
+python test.py --dataset 3DLoMatch --root_dir ../datasets --max_samples 1 --verbose
+python test.py --dataset 3DLoMatch --root_dir ../datasets
 ```
 
-Run the complete cross-dataset evaluation with:
+Prepare [the dataset layout](dataset/README.md) before running `test.py`. The root should contain `ThreeDMatch/`. Use `DATA_ROOT=../datasets ./scripts/eval_all.sh` only if you have all eleven benchmarks. For CUDA 11.8, the alternative installer is `./scripts/install_cuda.sh cu118`.
+
+**Published results** (Table 1, train on 3DMatch):
+
+| Method | 3DLoMatch RMSE Recall |
+| --- | ---: |
+| BUFFER-X | 74.18% |
+| SAFE-Reg | **76.71%** |
+
+These measurements come from the paper. The released weights are unchanged. We have not rerun the full benchmark with this code. See the [implementation notes](PROTOCOL.md) for the evaluation protocol, training instructions and differences from earlier snapshots.
+
+## Check your installation
 
 ```bash
-DATA_ROOT=../datasets ./scripts/eval_all.sh
+python -m unittest discover -s tests -v
 ```
 
-The paper-release defaults already enable the complete SAFE-Reg pipeline. The
-explicit flags above document the exact evaluation protocol and make experiment
-logs self-describing.
-
-## Final paper configuration
-
-| Component | Setting |
-| --- | --- |
-| Robust estimator | `backend_profile=current` |
-| StructRoute | enabled |
-| StructRoute cues | curvature, planarity, density, residual |
-| StructRoute curvature normalization | `tau_c^route = 0.01` |
-| Reliability-aware re-ranking | FASC |
-| Conflict threshold | `tau_C = 0.20` |
-| Hypothesis-margin threshold | `tau_M = 0.04` |
-
-The StructRoute normalization `tau_c^route` and re-ranking threshold `tau_M` are
-independent quantities. In particular, the final paper result uses `tau_M = 0.04`,
-not the earlier `0.05` setting.
-
-## Training
-
-The provided checkpoints are sufficient for evaluation. To train on 3DMatch:
-
-```bash
-python train.py --dataset 3DMatch --root_dir ../datasets
-```
-
-See `python train.py --help` for component-specific training options.
-
-## Model weights
-
-Checksums for all released checkpoints are listed in
-[`MODEL_WEIGHTS.md`](MODEL_WEIGHTS.md).
-
-## Acknowledgements
-
-SAFE-Reg is built on BUFFER-X and retains its model structure, dataset interfaces,
-and several third-party components. We thank the BUFFER-X authors and the authors
-of the upstream projects acknowledged in their repository. TurboReg is vendored in
-`external/TurboReg` with its original license.
-
-## License
-
-This release follows the MIT license included in [`LICENSE`](LICENSE). Third-party
-components remain subject to their respective licenses.
+The tests cover both routing and re-ranking, checkpoint loading, sampling and a CPU registration with a known transformation. See [weight checksums](MODEL_WEIGHTS.md) if loading fails.
 
 ## Citation
 
-The SAFE-Reg citation will be added when the paper record is publicly available.
-Please also cite BUFFER-X when using this codebase. TurboReg is an optional
-backend, disabled by default; cite the TurboReg paper when enabling it. BibTeX
-records will be added after the public paper metadata is finalized.
+```bibtex
+@inproceedings{hu2026safereg,
+  title     = {{SAFE-Reg}: Structure-Aware Failure-Evading Zero-Shot Point Cloud Registration for Low-Overlap Scenes},
+  author    = {Hu, Heran and Sun, Kun and Yang, Jiaqi and Liu, Wenhe},
+  booktitle = {Proceedings of the British Machine Vision Conference 2026},
+  publisher = {British Machine Vision Association},
+  year      = {2026},
+  doi       = {10.5244/C.40.83},
+  url       = {https://doi.org/10.5244/C.40.83}
+}
+```
+
+## Credits and license
+
+Built on [BUFFER-X](https://github.com/MIT-SPARK/BUFFER-X) (ICCV 2025). Please cite the upstream work as appropriate. [TurboReg](external/TurboReg) is optional and disabled by default.
+
+[MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Dataset terms](DATASET_LICENSES.md)

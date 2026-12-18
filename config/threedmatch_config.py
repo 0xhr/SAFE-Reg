@@ -9,7 +9,7 @@ class ThreeDMatchConfig(IndoorBaseConfig):
         self._C.data.benchmark = "3DMatch"
         self._C.data.root = root_dir / "ThreeDMatch"
         self._C.test.experiment_id = "safereg"
-        self._C.test.pose_refine = True
+        self._C.test.pose_refine = False  # Multi-RANSAC followed by trimmed ICP
 
         self._C.train.pretrain_model = ""
         self._C.train.all_stage = ["Desc", "Pose"]

@@ -142,6 +142,7 @@ class WODDataset(Data.Dataset):
             "src_id": "%s_%d" % (drive, t0),
             "tgt_id": "%s_%d" % (drive, t1),
             "voxel_size": ds_size,
+            "first_voxel_size": float(self.config.data.downsample),
             "dataset_name": self.config.data.dataset,
             "sphericity": sphericity,
             "is_aligned_to_global_z": is_aligned_to_global_z,

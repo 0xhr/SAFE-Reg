@@ -9,7 +9,7 @@ class ThreeDLoMatchConfig(IndoorBaseConfig):
         self._C.data.benchmark = "3DLoMatch"
         self._C.data.root = root_dir / "ThreeDMatch"
         self._C.test.experiment_id = "safereg"
-        self._C.test.pose_refine = True
+        self._C.test.pose_refine = False  # Multi-RANSAC followed by trimmed ICP
 
 
 def make_cfg(root_dir):

@@ -19,7 +19,7 @@ and prints this policy.
 ./scripts/download_all_data.sh
 ```
 
-This script will download all datasets and place them in the `datasets` directory. The expected folder structure is as follows:
+Prepare only the datasets you plan to evaluate. Expected layout:
 
 ```
 ├── SAFE-Reg/
@@ -65,8 +65,8 @@ cd dataset/scannetpp
 Then run the preprocessing script to generate the required data structure:
 
 ```bash
-./scannetpp_iphone_preprocess.sh
-./scannetpp_faro_preprocess.sh
+./scannetpp_iphone_process.sh
+./scannetpp_faro_process.sh
 ```
 
 This process takes a very long time — approximately 6 to 10 hours depending on your hardware. Please ensure you have enough time and resources before starting.
@@ -96,7 +96,7 @@ ______________________________________________________________________
 
 ### (1) 3DMatch
 
-Following [Predator](https://github.com/prs-eth/OverlapPredator.git), we provide the processed 3DMatch training set (subsampled fragments with voxel size of 1.5cm and their ground truth transformation matrices).
+Following [Predator](https://github.com/prs-eth/OverlapPredator.git), training expects the processed 3DMatch training set (subsampled fragments with voxel size of 1.5cm and their ground truth transformation matrices).
 
 The structure should be as follows:
 
@@ -116,7 +116,11 @@ datasets/
 
 ### (2) 3DLoMatch
 
-3DLoMatch shares the same data structure as 3DMatch.
+The loader uses the same fragments for both benchmarks. For each scene, place
+`cloud_bin_<id>.ply` in `ThreeDMatch/test/3DMatch/fragments/<scene>/`.
+Place `gt.log` and `gt.info` in `ThreeDMatch/test/3DLoMatch/<scene>/` for 3DLoMatch
+or `ThreeDMatch/test/3DMatch/gt_result/<scene>/` for 3DMatch.
+See [the loader](threedmatch.py) for the eight expected scene names.
 
 ### (3) ScanNet++ iPhone
 
@@ -142,7 +146,7 @@ After running the preprocessing script, the structure should be as follows:
 ```
 datasets/
 └── scannetpp/
-    └── scannet-plusplus/
+    └── scannet-plusplus/data/
         ├── 0a5c013435/
         │   └── scans/
         │       ├── gt.log
@@ -193,7 +197,7 @@ datasets/
 
 ### (7) Waymo Open Dataset
 
-Following [EYOC](https://github.com/liuQuan98/EYOC), we provide the processed WOD dataset.
+Following [EYOC](https://github.com/liuQuan98/EYOC), training expects the processed WOD dataset.
 The structure should be as follows:
 
 ```

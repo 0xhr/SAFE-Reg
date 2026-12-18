@@ -21,7 +21,7 @@ def get_keypts(keyptspath, filename):
     
 def get_ETH_keypts(pcd, keyptspath, filename):
     pts = np.array(pcd.points)
-    key_ind = np.loadtxt(os.path.join(keyptspath, filename + '_Keypoints.txt'), dtype=np.int)
+    key_ind = np.loadtxt(os.path.join(keyptspath, filename + '_Keypoints.txt'), dtype=np.int64)
     keypts = pts[key_ind]
     return keypts
 
@@ -91,7 +91,7 @@ def computeTransformationErr(trans, info):
 
 def evaluate_registration(num_fragment, result, result_pairs, gt_pairs, gt, gt_info, err2=0.2):
     err2 = err2 ** 2
-    gt_mask = np.zeros((num_fragment, num_fragment), dtype=np.int64)
+    gt_mask = np.full((num_fragment, num_fragment), -1, dtype=np.int64)
     flags, transformation_errors = [], np.full(result_pairs.shape[0], np.nan)
 
     for idx in range(gt_pairs.shape[0]):
@@ -99,10 +99,16 @@ def evaluate_registration(num_fragment, result, result_pairs, gt_pairs, gt, gt_i
         if j - i > 1:
             gt_mask[i, j] = idx
 
-    good, n_res, n_gt = 0, 0, np.sum(gt_mask > 0)
+    good, n_res, n_gt = 0, 0, np.sum(gt_mask >= 0)
+    if not n_gt:
+        raise ValueError("No non-adjacent ground-truth pairs found")
+    seen = set()
     for idx in range(result_pairs.shape[0]):
         i, j, pose = int(result_pairs[idx, 0]), int(result_pairs[idx, 1]), result[idx, :, :]
-        if gt_mask[i, j] > 0:
+        if gt_mask[i, j] >= 0:
+            if (i, j) in seen:
+                raise ValueError(f"Duplicate result for pair {(i, j)}. Use a fresh evaluation log.")
+            seen.add((i, j))
             n_res += 1
             gt_idx = gt_mask[i, j]
             p = computeTransformationErr(np.linalg.inv(gt[gt_idx]) @ pose, gt_info[gt_idx])
@@ -119,7 +125,9 @@ def evaluate_registration(num_fragment, result, result_pairs, gt_pairs, gt, gt_i
 def compute_pca_alignment(pcd):
         pts = np.asarray(pcd.points)
         num_points = pts.shape[0]
-        sample_size = int(num_points / 10)
+        if num_points < 3:
+            raise ValueError("Too few points for PCA. Check the input cloud path and format.")
+        sample_size = max(3, int(num_points / 10))
         sampled_pts = pts[np.random.choice(num_points, size=sample_size, replace=False)]
 
         pca = PCA(n_components=3)

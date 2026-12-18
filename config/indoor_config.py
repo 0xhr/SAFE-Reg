@@ -66,16 +66,13 @@ class IndoorBaseConfig:
         self._C.scale_reliability.normalize_loss_weight = True
         self._C.scale_reliability.use_q_hf = True
         self._C.scale_reliability.use_q_amb = True
-        self._C.scale_reliability.use_parent_budget = False
         self._C.scale_reliability.q_hf_topk = 4
         self._C.scale_reliability.tau_margin = 0.05
         self._C.scale_reliability.tau_count = 8.0
         self._C.scale_reliability.alpha_max = 0.5
         # Eq. (9) omits planarity. StructRoute still uses all four cues.
         self._C.scale_reliability.use_planarity = False
-        self._C.scale_reliability.budget_eps = 1e-6
-        self._C.scale_reliability.penalty_alpha = 0.05
-        self._C.scale_reliability.penalty_alpha_max = 0.05
+        self._C.scale_reliability.penalty_alpha_min = 0.001
         self._C.scale_reliability.gate_topk = 8
         self._C.scale_reliability.tau_C = 0.20
         # Final paper setting: hypothesis-margin threshold.

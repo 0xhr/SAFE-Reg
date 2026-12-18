@@ -140,6 +140,7 @@ class OxfordDataset(Data.Dataset):
             "src_sds_pts": src_kpt,  # second downsampling
             "tgt_sds_pts": tgt_kpt,
             "voxel_size": ds_size,
+            "first_voxel_size": float(self.config.data.downsample),
             "src_id": "%s_%d" % (drive, t0),
             "tgt_id": "%s_%d" % (drive, t1),
             "dataset_name": self.config.data.dataset,

@@ -4,7 +4,7 @@ import os
 import time
 import torch
 from sklearn.neighbors import KDTree
-import pointnet2_ops.pointnet2_utils as pnt2
+from utils import point_ops as pnt2
 import torch.nn.functional as F
 from torch.autograd import Variable
 # from torch_batch_svd import svd  # 替换为 PyTorch 原生 SVD
@@ -506,8 +506,8 @@ def RodsRotatFormula(a, b):
     B, _ = a.shape
     device = a.device
     b = b.to(device)
-    c = torch.cross(a, b)
-    theta = torch.acos(F.cosine_similarity(a, b)).unsqueeze(1).unsqueeze(2)
+    c = torch.cross(a, b, dim=-1)
+    theta = torch.acos(F.cosine_similarity(a, b).clamp(-1, 1)).unsqueeze(1).unsqueeze(2)
 
     c = F.normalize(c, p=2, dim=1)
     one = torch.ones(B, 1, 1).to(device)
@@ -539,10 +539,10 @@ def vec_to_vec_rot_matrix(a, b):
     B, _ = a.shape
     device = a.device
     b = b.to(device)
-    c = torch.cross(a, b)
-    theta = torch.acos(F.cosine_similarity(a, b)).unsqueeze(1).unsqueeze(2)
+    c = torch.cross(a, b, dim=-1)
+    theta = torch.acos(F.cosine_similarity(a, b).clamp(-1, 1)).unsqueeze(1).unsqueeze(2)
 
-    rotate_axis = torch.cross(a, b)
+    rotate_axis = torch.cross(a, b, dim=-1)
     rotate_axis = F.normalize(rotate_axis, p=2, dim=1)
     third_axis = torch.cross(a, rotate_axis)
     third_axis = F.normalize(third_axis, p=2, dim=1)

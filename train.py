@@ -1,4 +1,13 @@
 import os
+import sys
+
+# The macOS PyTorch and Open3D wheels bundle separate OpenMP runtimes.
+if sys.platform == "darwin":
+    os.environ.setdefault("OMP_NUM_THREADS", "1")
+
+from utils.checkpoints import load_stage
+import filecmp
+import random
 import shutil
 import subprocess
 
@@ -152,12 +161,7 @@ class Args(object):
                     raise FileNotFoundError(
                         f"FASC training requires frozen {modname} weights: {weight_path}"
                     )
-                state_dict = torch.load(weight_path)
-                new_dict = filter_stage_state_dict(state_dict, modname)
-                if modname == "Desc" and structroute_enabled(cfg):
-                    assert_gate_desc_loaded(new_dict, weight_path)
-                new_dict = filter_compatible_state_dict(self.model, new_dict, logger)
-                self.model.load_state_dict(new_dict, strict=False)
+                load_stage(self.model, backbone_root, modname, routing=structroute_enabled(cfg))
                 logger.info(f"Loaded frozen {modname} from {weight_path}\n")
 
             for p in self.model.parameters():
@@ -169,30 +173,25 @@ class Args(object):
                 "Ambiguity-aware re-ranking training: BUFFER-X Desc/Pose, matcher, "
                 "and hypothesis generation are frozen."
             )
-        elif getattr(cfg.train, "structroute_only", False):
+        elif getattr(cfg.train, "structroute_only", False) or getattr(cfg.train, "joint_route", False):
             backbone_root = getattr(cfg.train, "structroute_backbone_root", cfg.snapshot_root)
             for modname in ["Desc", "Pose"]:
                 weight_path = os.path.join(backbone_root, modname, "best.pth")
                 if not os.path.exists(weight_path):
                     raise FileNotFoundError(
-                        f"StructRoute-only training requires frozen {modname} weights: {weight_path}"
+                        f"StructRoute training requires initial {modname} weights: {weight_path}"
                     )
-                state_dict = torch.load(weight_path)
-                new_dict = filter_stage_state_dict(state_dict, modname)
-                new_dict = filter_compatible_state_dict(self.model, new_dict, logger)
-                self.model.load_state_dict(new_dict, strict=False)
-                logger.info(f"Loaded frozen {modname} from {weight_path}\n")
+                load_stage(self.model, backbone_root, modname, routing=False)
+                logger.info(f"Initialized {modname} from {weight_path}")
 
             for p in self.model.parameters():
                 p.requires_grad = False
-            set_module_trainability(self.model, ["oracle_gate", "desc_adapter"], True)
-            self.parameter = collect_trainable_parameters(
-                self.model, ["oracle_gate", "desc_adapter"]
-            )
-            logger.info(
-                "StructRoute-only training: BUFFER-X Desc/Pose are frozen; "
-                "only StructRoute gate/adapter are trainable."
-            )
+            modules = ["oracle_gate", "desc_adapter"]
+            if cfg.train.joint_route:
+                modules.append("Desc")
+            set_module_trainability(self.model, modules, True)
+            self.parameter = collect_trainable_parameters(self.model, modules)
+            logger.info(f"Optimizing {modules} with the descriptor objective")
         else:
             self.parameter = self.model.get_parameter()
 
@@ -222,28 +221,10 @@ class Args(object):
 
         log_trainable_state(self.model, logger)
 
-        # Optimizer
-        if cfg.stage == "FASC":
-            decay_params = []
-            no_decay_params = []
-            model_for_params = self.model.module if hasattr(self.model, "module") else self.model
-            for name, param in model_for_params.FASC.named_parameters():
-                if not param.requires_grad:
-                    continue
-                if "raw_alpha" in name:
-                    no_decay_params.append(param)
-                else:
-                    decay_params.append(param)
-            param_groups = []
-            if decay_params:
-                param_groups.append({"params": decay_params, "weight_decay": cfg.optim.weight_decay})
-            if no_decay_params:
-                param_groups.append({"params": no_decay_params, "weight_decay": 0.0})
-            self.optimizer = optim.Adam(param_groups, lr=cfg.optim.lr[cfg.stage])
-        else:
-            self.optimizer = optim.Adam(
-                self.parameter, lr=cfg.optim.lr[cfg.stage], weight_decay=cfg.optim.weight_decay
-            )
+        # Appendix C specifies Adam with stage-specific weight decay.
+        self.optimizer = optim.Adam(
+            self.parameter, lr=cfg.optim.lr[cfg.stage], weight_decay=cfg.optim.weight_decay
+        )
         self.scheduler = optim.lr_scheduler.ExponentialLR(self.optimizer, gamma=cfg.optim.lr_decay)
         self.scheduler_interval = cfg.optim.scheduler_interval[cfg.stage]
 
@@ -383,7 +364,16 @@ if __name__ == "__main__":
         default=1e-3,
         help="Learning rate for FASC scalar calibration parameters.",
     )
+    parser.add_argument("--train_structroute", action="store_true",
+                        help="Jointly train Desc, routing gate and adapter from BUFFER-X weights.")
     args = parser.parse_args()
+    if sum([args.train_structroute, args.train_structroute_only, args.train_fasc]) > 1:
+        parser.error("Select only one training stage")
+    if args.train_structroute or args.train_structroute_only:
+        if args.oracle_veto_disabled:
+            parser.error("StructRoute training requires routing")
+        if args.train_structroute and args.structroute_backbone_experiment_id == "safereg":
+            parser.error("Specify a BUFFER-X --structroute_backbone_experiment_id for joint training")
 
     timestr = time.strftime("%m%d%H%M")
     log_dir = f"logs/train/{args.dataset}"
@@ -411,7 +401,6 @@ if __name__ == "__main__":
         cfg.scale_reliability.enabled = True
         cfg.scale_reliability.mode = "fasc"
         cfg.scale_reliability.use_test_time = True
-        cfg.scale_reliability.use_parent_budget = False
         cfg.train.fasc_backbone_root = resolve_snapshot_root(
             args.dataset, args.fasc_backbone_experiment_id
         )
@@ -421,14 +410,15 @@ if __name__ == "__main__":
             f"epochs={cfg.train.epoch}, max_iter={cfg.train.max_iter}, "
             f"lr={cfg.optim.lr['FASC']}, weight_decay={cfg.optim.weight_decay}"
         )
-    if args.train_structroute_only:
+    if args.train_structroute_only or args.train_structroute:
         cfg.train.all_stage = ["Desc"]
-        cfg.train.structroute_only = True
+        cfg.train.structroute_only = args.train_structroute_only
+        cfg.train.joint_route = args.train_structroute
         cfg.train.structroute_backbone_root = resolve_snapshot_root(
             args.dataset, args.structroute_backbone_experiment_id
         )
         logger.info(
-            "StructRoute-only training settings: "
+            "StructRoute training settings: "
             f"backbone_root={cfg.train.structroute_backbone_root}, "
             f"epochs={cfg.train.epoch}, max_iter={cfg.train.max_iter}, "
             f"lr={cfg.optim.lr['Desc']}, weight_decay={cfg.optim.weight_decay}"
@@ -468,29 +458,28 @@ if __name__ == "__main__":
         experiment_id = cfg.train.pretrain_model.split("/")[1]
     else:
         experiment_id = time.strftime("%m%d%H%M")
+    frozen = []
     if args.train_fasc:
-        target_snapshot_root = f"snapshot/{args.dataset}/{experiment_id}"
-        for modname in ["Desc", "Pose"]:
-            src_path = os.path.join(cfg.train.fasc_backbone_root, modname, "best.pth")
-            dst_dir = os.path.join(target_snapshot_root, modname)
-            dst_path = os.path.join(dst_dir, "best.pth")
-            os.makedirs(dst_dir, exist_ok=True)
-            if not os.path.exists(dst_path):
-                shutil.copy2(src_path, dst_path)
-                logger.info(f"Copied frozen {modname} backbone to {dst_path}")
-    if args.train_structroute_only:
-        target_snapshot_root = f"snapshot/{args.dataset}/{experiment_id}"
-        for modname in ["Pose"]:
-            src_path = os.path.join(cfg.train.structroute_backbone_root, modname, "best.pth")
-            dst_dir = os.path.join(target_snapshot_root, modname)
-            dst_path = os.path.join(dst_dir, "best.pth")
-            os.makedirs(dst_dir, exist_ok=True)
-            if not os.path.exists(dst_path):
-                shutil.copy2(src_path, dst_path)
-                logger.info(f"Copied frozen {modname} backbone to {dst_path}")
+        frozen = ["Desc", "Pose"]
+        backbone_root = cfg.train.fasc_backbone_root
+    elif args.train_structroute_only or args.train_structroute:
+        frozen = ["Pose"]
+        backbone_root = cfg.train.structroute_backbone_root
+    for modname in frozen:
+        src_path = os.path.join(backbone_root, modname, "best.pth")
+        dst_dir = os.path.join("snapshot", args.dataset, experiment_id, modname)
+        dst_path = os.path.join(dst_dir, "best.pth")
+        os.makedirs(dst_dir, exist_ok=True)
+        if os.path.exists(dst_path):
+            if not filecmp.cmp(src_path, dst_path, shallow=False):
+                raise ValueError(f"Different backbone exists at {dst_path}. Use a fresh experiment ID.")
+        else:
+            shutil.copy2(src_path, dst_path)
+            logger.info(f"Copied frozen {modname} backbone to {dst_path}")
 
     # Set seed
     if cfg.data.manual_seed is not None:
+        random.seed(cfg.data.manual_seed)
         np.random.seed(cfg.data.manual_seed)
         torch.manual_seed(cfg.data.manual_seed)
         torch.cuda.manual_seed_all(cfg.data.manual_seed)

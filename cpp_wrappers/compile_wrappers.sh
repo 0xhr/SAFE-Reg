@@ -1,11 +1,6 @@
-#!/bin/bash
-
-# Compile cpp subsampling
-cd cpp_subsampling
-python3 setup.py build_ext --inplace
-cd ..
-
-# Compile cpp neighbors
-cd cpp_neighbors
-python3 setup.py build_ext --inplace
-cd ..
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+for extension in cpp_subsampling cpp_neighbors; do
+  (cd "$extension" && python setup.py build_ext --inplace)
+done

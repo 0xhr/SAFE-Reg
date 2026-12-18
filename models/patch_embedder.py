@@ -2,8 +2,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 import models.patchnet as pn
 import utils.common
-import pointnet2_ops.pointnet2_utils as pnt2
-from knn_cuda import KNN
+from utils import point_ops as pnt2
 from loss.desc_loss import cdist
 from utils.SE3 import *
 from einops import repeat, rearrange
@@ -97,16 +96,15 @@ class MiniSpinNet(nn.Module):
 
     def estimate_patch_geometry(self, patches):
         valid_mask = (patches.abs().sum(dim=-1) > 0).float()
-        valid_count = valid_mask.sum(dim=1).clamp_min(1.0)
-        centered = patches - (patches * valid_mask.unsqueeze(-1)).sum(dim=1, keepdim=True) / valid_count[:, None, None]
+        valid_count = valid_mask.sum(dim=1)
+        divisor = valid_count.clamp_min(1.0)[:, None, None]
+        centered = patches - (patches * valid_mask.unsqueeze(-1)).sum(dim=1, keepdim=True) / divisor
         centered = centered * valid_mask.unsqueeze(-1)
-        cov = centered.transpose(1, 2) @ centered / valid_count[:, None, None]
-        eigvals = torch.linalg.eigvalsh(cov).clamp_min(1e-8)
-        lambda1 = eigvals[:, 2]
-        lambda2 = eigvals[:, 1]
-        lambda3 = eigvals[:, 0]
-        residual = torch.sqrt(lambda3)
-        curvature = lambda3 / (lambda1 + lambda2 + lambda3)
+        cov = centered.transpose(1, 2) @ centered / divisor
+        # Appendix A uses ascending eigenvalues. Padding contributes no density.
+        eigvals = torch.linalg.eigvalsh(cov).clamp_min(0)
+        residual = torch.sqrt(eigvals[:, 0])
+        curvature = eigvals[:, 0] / (eigvals.sum(dim=-1) + 1e-6)
         density_confidence = (valid_count / float(self.patch_sample)).clamp(0.0, 1.0)
         return {
             "eigvals": eigvals,
@@ -162,7 +160,7 @@ class MiniSpinNet(nn.Module):
             # for calculate gt lable
             rand_axis = torch.zeros_like(center)
             rand_axis[:, -1] = 1
-            rand_axis = torch.cross(z_axis, rand_axis)
+            rand_axis = torch.cross(z_axis, rand_axis, dim=-1)
             rand_axis = F.normalize(rand_axis, p=2, dim=-1)
 
         else:
@@ -181,7 +179,7 @@ class MiniSpinNet(nn.Module):
                                                                      azi_n=self.azi_n,
                                                                      ele_n=self.ele_n))
 
-        pts_xyz = S2_xyz.view(1, -1, 3).repeat([delta_x.shape[0], 1, 1]).cuda()
+        pts_xyz = S2_xyz.view(1, -1, 3).repeat([delta_x.shape[0], 1, 1]).to(delta_x.device)
         # query points in sphere
         new_points = utils.common.sphere_query(delta_x, pts_xyz, radius=voxel_r,
                                                nsample=self.voxel_sample)

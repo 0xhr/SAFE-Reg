@@ -1,6 +1,13 @@
-import argparse
 import os
 import sys
+
+# The macOS PyTorch and Open3D wheels bundle separate OpenMP runtimes.
+if sys.platform == "darwin":
+    os.environ.setdefault("OMP_NUM_THREADS", "1")
+
+import random
+from utils.checkpoints import load_stage
+import argparse
 import logging
 import time
 import json
@@ -112,76 +119,6 @@ def configure_oracle_veto(cfg, args, logger):
     )
 
 
-def is_dfat_global_dataset_supported(dataset_name):
-    return dataset_name in ("3DMatch", "3DLoMatch", "KITTI")
-
-
-def configure_dfat_global(cfg, args, logger):
-    dfat_cfg = getattr(getattr(cfg, "test", None), "dfat_global", None)
-    if dfat_cfg is None:
-        return
-
-    if args.dfat_global:
-        dfat_cfg.enabled = True
-    if args.dfat_global_disabled:
-        dfat_cfg.enabled = False
-    if args.dfat_cache_root is not None:
-        dfat_cfg.cache_root = args.dfat_cache_root
-    if args.dfat_global_max_points is not None:
-        dfat_cfg.max_points = int(args.dfat_global_max_points)
-    if args.dfat_global_strict:
-        dfat_cfg.strict = True
-    if args.dfat_global_non_strict:
-        dfat_cfg.strict = False
-    if getattr(args, "dfat_global_keep_native", False):
-        dfat_cfg.keep_native_global = True
-    if getattr(args, "dfat_global_replace_native", False):
-        dfat_cfg.keep_native_global = False
-    if getattr(args, "dfat_structure_reliability_disabled", False):
-        dfat_cfg.structure_reliability_enabled = False
-    if getattr(args, "dfat_structure_reliability", False):
-        dfat_cfg.structure_reliability_enabled = True
-
-    if getattr(dfat_cfg, "enabled", False):
-        dataset_name = getattr(getattr(cfg, "data", None), "dataset", "")
-        if not is_dfat_global_dataset_supported(dataset_name):
-            logger.warning(
-                "DFAT global cache is not implemented for dataset "
-                f"{dataset_name}; testing will keep the native BUFFER-X descriptor path."
-            )
-        else:
-            oracle_cfg = getattr(getattr(cfg, "test", None), "oracle_veto", None)
-            if oracle_cfg is not None and getattr(oracle_cfg, "enabled", False):
-                logger.info(
-                    "DFAT global descriptors and oracle_veto are both enabled; "
-                    "oracle_veto will calibrate DFAT structure reliability when the "
-                    "native global branch is replaced, or fuse the native branch when kept."
-                )
-
-    logger.info(
-        "DFAT global settings: "
-        f"enabled={getattr(dfat_cfg, 'enabled', False)}, "
-        f"cache_root={getattr(dfat_cfg, 'cache_root', None)}, "
-        f"max_points={getattr(dfat_cfg, 'max_points', None)}, "
-        f"project_dim={getattr(dfat_cfg, 'project_dim', None)}, "
-        f"strict={getattr(dfat_cfg, 'strict', None)}, "
-        f"keep_native_global={getattr(dfat_cfg, 'keep_native_global', False)}, "
-        f"structure_reliability_enabled={getattr(dfat_cfg, 'structure_reliability_enabled', True)}"
-    )
-
-
-def filter_stage_state_dict(state_dict, stage):
-    valid_keys = [stage]
-    if stage == "Desc":
-        valid_keys.extend(["oracle_gate", "desc_adapter"])
-    return {k: v for k, v in state_dict.items() if any(s in k for s in valid_keys)}
-
-
-def assert_gate_desc_loaded(filtered_dict, model_path):
-    has_gate = any("oracle_gate" in k for k in filtered_dict)
-    assert has_gate, f"GateDesc checkpoint is missing oracle_gate weights: {model_path}"
-
-
 def configure_scale_reliability(cfg, args, logger):
     scale_cfg = getattr(cfg, "scale_reliability", None)
     if scale_cfg is None:
@@ -217,8 +154,6 @@ def configure_scale_reliability(cfg, args, logger):
         scale_cfg.local_max_weight = float(args.scale_reliability_local_max_weight)
     if args.scale_reliability_alpha_max is not None:
         scale_cfg.alpha_max = float(args.scale_reliability_alpha_max)
-    if args.scale_reliability_penalty_alpha is not None:
-        scale_cfg.penalty_alpha = float(args.scale_reliability_penalty_alpha)
     if args.scale_reliability_gate_topk is not None:
         scale_cfg.gate_topk = int(args.scale_reliability_gate_topk)
     if args.scale_reliability_tau_C is not None:
@@ -258,9 +193,7 @@ def configure_scale_reliability(cfg, args, logger):
         f"'planarity': {getattr(scale_cfg, 'use_planarity', False)}, "
         f"'density': {getattr(scale_cfg, 'use_density', True)}, "
         f"'residual': {getattr(scale_cfg, 'use_residual', True)}}}, "
-        f"use_parent_budget={getattr(scale_cfg, 'use_parent_budget', None)}, "
         f"alpha_max={getattr(scale_cfg, 'alpha_max', None)}, "
-        f"penalty_alpha={getattr(scale_cfg, 'penalty_alpha', None)}, "
         f"gate_topk={getattr(scale_cfg, 'gate_topk', None)}, "
         f"tau_C={getattr(scale_cfg, 'tau_C', None)}, "
         f"tau_M={getattr(scale_cfg, 'tau_M', None)}"
@@ -372,11 +305,11 @@ def evaluate_existing_logs(cfg, experiment_id, dataset_name, timestr, logger):
             gtpath = cfg.data.root / "test" / cfg.data.benchmark / "gt_result"
         elif cfg.data.benchmark == "3DLoMatch":
             gtpath = cfg.data.root / "test" / cfg.data.benchmark
-        scenes = sorted(os.listdir(gtpath))
+        scenes = sorted(p.name for p in gtpath.iterdir() if p.is_dir() and not p.name.startswith("."))
         scene_names = [os.path.join(gtpath, ele) for ele in scenes]
         rmse_recall = []
 
-        scene_recall_path = f"scene_recall/{experiment_id}/{timestr}.txt"
+        scene_recall_path = f"scene_recall/{experiment_id}/{cfg.data.benchmark}_{timestr}.txt"
         os.makedirs(f"scene_recall/{experiment_id}", exist_ok=True)
         with open(scene_recall_path, "w") as f:
             for idx, scene in enumerate(scene_names):
@@ -424,6 +357,11 @@ def run(args, timestr, experiment_id, dataset_name):
     cfg = make_cfg(dataset_name, args.root_dir)
     cfg[cfg.data.dataset] = cfg.copy()
     cfg.stage = "test"
+    seed = cfg.data.manual_seed
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    o3d.utility.random.seed(seed)
     if args.scale_indices is not None:
         cfg.test.scale_indices = args.scale_indices
     if args.num_workers_override is not None:
@@ -437,7 +375,6 @@ def run(args, timestr, experiment_id, dataset_name):
         logger.info("TurboReg GPU registration enabled (--use_turboreg)")
 
     configure_oracle_veto(cfg, args, logger)
-    configure_dfat_global(cfg, args, logger)
     configure_scale_reliability(cfg, args, logger)
     log_backend_settings(cfg, logger)
     log_scale_role_mapping(cfg, logger)
@@ -451,27 +388,25 @@ def run(args, timestr, experiment_id, dataset_name):
         logger.info("RRE: skipped (existing logs only)")
         return recall, 0.0, 0.0, 0.0, 0.0
 
-    # Initialize model
-    # TODO(hlim): If `cfg` specifies a different model, the model can be changed.
-    # We might need an option to fix the model across all scenes.
+    if not torch.cuda.is_available():
+        raise RuntimeError("Registration needs CUDA. For CPU checks run python -m unittest discover -s tests")
     model = BufferX(cfg)
-    # Load model weights
-    load_stages = list(cfg.train.all_stage)
-    fasc_model_path = f"snapshot/{experiment_id}/FASC/best.pth"
-    if (
-        getattr(cfg.scale_reliability, "enabled", False)
-        and getattr(cfg.scale_reliability, "mode", None) == "fasc"
-        and os.path.exists(fasc_model_path)
-    ):
-        load_stages.append("FASC")
-    for stage in load_stages:
-        model_path = f"snapshot/{experiment_id}/{stage}/best.pth"
-        state_dict = torch.load(model_path, map_location="cuda")
-        new_dict = filter_stage_state_dict(state_dict, stage)
-        if stage == "Desc" and getattr(cfg.test.oracle_veto, "enabled", False):
-            assert_gate_desc_loaded(new_dict, model_path)
-        model.load_state_dict(new_dict, strict=False)
-        logger.info(f"Loaded {stage} model from {model_path}")
+    root = os.path.join("snapshot", experiment_id)
+    stages = list(cfg.train.all_stage)
+    if cfg.scale_reliability.enabled and cfg.scale_reliability.mode == "fasc":
+        stages.append("FASC")
+    for stage in stages:
+        path = load_stage(model, root, stage, routing=cfg.test.oracle_veto.enabled)
+        logger.info(f"Loaded {stage} from {path}")
+    if "FASC" in stages:
+        if args.scale_reliability_penalty_alpha is not None:
+            alpha = args.scale_reliability_penalty_alpha
+            lo, hi = model.FASC.alpha_min, model.FASC.alpha_max
+            if not lo < alpha < hi:
+                raise ValueError(f"Override must lie strictly between {lo} and {hi}")
+            with torch.no_grad():
+                model.FASC.raw_alpha.copy_(torch.logit(torch.tensor((alpha - lo) / (hi - lo))))
+        logger.info(f"Effective ambiguity penalty: {model.FASC.penalty_alpha().item():.6f}")
 
     # Model Parameter Info
     total_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
@@ -496,7 +431,7 @@ def run(args, timestr, experiment_id, dataset_name):
     if args.sample_indices:
         selected_sample_indices = sorted(set(int(i) for i in args.sample_indices))
         dataset_len = len(test_loader.dataset)
-        selected_sample_indices = [i for i in selected_sample_indices if i < dataset_len]
+        selected_sample_indices = [i for i in selected_sample_indices if 0 <= i < dataset_len]
         if len(selected_sample_indices) == 0:
             raise ValueError("No selected sample indices remain after filtering by dataset length")
         test_loader = DataLoader(
@@ -508,6 +443,8 @@ def run(args, timestr, experiment_id, dataset_name):
             drop_last=False,
         )
 
+    if not len(test_loader):
+        raise ValueError(f"No samples found for {dataset_name} in {cfg.data.root}")
     logger.info(f"Test set size: {len(test_loader.dataset)}")
     logger.info(f"Number of batches: {len(test_loader)}")
     if args.scale_indices is None:
@@ -536,7 +473,7 @@ def run(args, timestr, experiment_id, dataset_name):
             loop_limit = min(loop_limit, args.max_samples)
             logger.info(f"Limiting traversal to first {loop_limit} samples (--max_samples)")
         if selected_sample_indices is not None:
-            num_batch = len(selected_sample_indices)
+            num_batch = loop_limit
             selected_sample_index_set = None
         else:
             num_batch = loop_limit
@@ -878,8 +815,8 @@ def run(args, timestr, experiment_id, dataset_name):
 
     states = np.array(states)
     recall = states[:, 0].sum() / states.shape[0]
-    rte_mean = states[states[:, 0] == 1, 1].mean()
-    rre_mean = states[states[:, 0] == 1, 2].mean()
+    successes = states[states[:, 0] == 1]
+    rte_mean, rre_mean = successes[:, 1:3].mean(axis=0) if len(successes) else (np.nan, np.nan)
 
     # 3DMatch RMSE评估（只在完整测试时执行，使用--max_samples时跳过）
     rmse_recall = None
@@ -1050,69 +987,6 @@ if __name__ == "__main__":
         help="Structural cues supplied to the StructRoute routing MLP.",
     )
     parser.add_argument(
-        "--dfat_global",
-        action="store_true",
-        help=(
-            "Use DFAT coarse descriptor cache as the global descriptor source. "
-            "By default DFAT replaces the native global branch; GateDesc can still "
-            "calibrate DFAT structure reliability."
-        ),
-    )
-    parser.add_argument(
-        "--dfat_global_disabled",
-        action="store_true",
-        help="Disable DFAT global descriptor cache even if enabled in config.",
-    )
-    parser.add_argument(
-        "--dfat_cache_root",
-        type=str,
-        default=None,
-        help=(
-            "Root of DFAT per-pair cache. 3DMatch expects scene subfolders; "
-            "KITTI accepts flat '<drive>_<src>_<tgt>.npz' files or drive subfolders. "
-            "Datasets without a DFAT cache adapter fall back to native BUFFER-X descriptors."
-        ),
-    )
-    parser.add_argument(
-        "--dfat_global_max_points",
-        type=int,
-        default=None,
-        help="Maximum DFAT coarse points per fragment before matching. Default comes from config.",
-    )
-    parser.add_argument(
-        "--dfat_global_strict",
-        action="store_true",
-        help="Raise an error when a DFAT cache file is missing.",
-    )
-    parser.add_argument(
-        "--dfat_global_non_strict",
-        action="store_true",
-        help="Fall back to BUFFER-X global descriptor when a DFAT cache file is missing.",
-    )
-    parser.add_argument(
-        "--dfat_global_keep_native",
-        action="store_true",
-        help=(
-            "Keep the native BUFFER-X global descriptor branch when DFAT global is enabled. "
-            "This runs the older parallel-branch variant."
-        ),
-    )
-    parser.add_argument(
-        "--dfat_global_replace_native",
-        action="store_true",
-        help="Use the legacy DFAT behavior: replace the native global descriptor branch.",
-    )
-    parser.add_argument(
-        "--dfat_structure_reliability",
-        action="store_true",
-        help="Enable GateDesc-style local structure reliability calibration for DFAT global.",
-    )
-    parser.add_argument(
-        "--dfat_structure_reliability_disabled",
-        action="store_true",
-        help="Disable GateDesc-style local structure reliability calibration for DFAT global.",
-    )
-    parser.add_argument(
         "--scale_indices",
         type=int,
         nargs="+",
@@ -1211,7 +1085,7 @@ if __name__ == "__main__":
         "--scale_reliability_alpha_max",
         type=float,
         default=None,
-        help="Override FASC parent budget alpha max.",
+        help="Override the sigmoid upper bound for the ambiguity penalty.",
     )
     parser.add_argument(
         "--scale_reliability_penalty_alpha",
@@ -1283,8 +1157,12 @@ if __name__ == "__main__":
         help="Wrap the model in nn.DataParallel during testing.",
     )
     args = parser.parse_args()
+    if args.max_samples is not None and args.max_samples < 1:
+        parser.error("--max_samples must be positive")
+    if args.eval_existing_logs_only and not args.timestr_override:
+        parser.error("--eval_existing_logs_only requires --timestr_override")
 
-    timestr = args.timestr_override if args.timestr_override else time.strftime("%m%d%H%M")
+    timestr = args.timestr_override if args.timestr_override else time.strftime("%Y%m%d%H%M%S")
     experiment_id = args.experiment_id if args.experiment_id else "safereg"
     results = []
 
