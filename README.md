@@ -28,10 +28,11 @@ On headless Linux, Open3D may require `libgl1` and `libgomp1`.
 ### Register your own scans
 
 ```bash
-python demo.py source.ply target.ply --output transform.txt
+python demo.py source.ply target.ply --output transform.txt --aligned aligned.ply
+python demo.py scan1.pcd scan2.pcd --scene outdoor --output lidar.txt
 ```
 
-Use indoor PLY or PCD scans in metres. For a column vector, **x_target = R x_source + t**. No initial pose or ground truth is required. Check the alignment visually before using it downstream. The CPU demo uses 128 anchors for speed. Increase `--anchors` for denser sampling. The synthetic example has full overlap and is a functional check only.
+Use PLY or PCD scans in metres. The default is the 3DMatch indoor configuration. For gravity-aligned outdoor LiDAR, use the KITTI configuration with `--scene outdoor`. For a column vector, **x_target = R x_source + t**. No initial pose or ground truth is required. Overlay `aligned.ply` on the target in a point cloud viewer to check the estimate. The CPU demo uses 128 anchors for the synthetic example and 384 for your own files. Increase `--anchors` for denser sampling. The synthetic example has full overlap and is a functional check only.
 
 ![SAFE-Reg pipeline with cross-scale descriptor routing and ambiguity-aware pose selection](fig/SAFE-Reg.png)
 

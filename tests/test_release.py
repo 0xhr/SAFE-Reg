@@ -241,6 +241,12 @@ class ReleaseTest(unittest.TestCase):
         for layer in (model.oracle_gate[0], model.desc_adapter[1]):
             self.assertGreater(layer.weight.grad.norm().item(), 0)
 
+    def test_outdoor_entry_point(self):
+        clouds, _ = example()
+        pose = register(clouds, "cpu", 32, scene="outdoor")
+        self.assertEqual(pose.shape, (4, 4))
+        self.assertTrue(np.isfinite(pose).all())
+
     def test_cpu_registration(self):
         clouds, truth = example()
         pose = register(clouds, "cpu", 48)
